@@ -276,14 +276,16 @@ func (k *kit) confirm() *Release {
 
 const applicationInvoice = `<application id="invoice"><name>Invoices</name><description>Test</description></application>`
 
-const syntaxCII = `<syntax id="cii" application="invoice" namespace="urn:cii" root="CrossIndustryInvoice"><name>CII</name><version id="D16B"><schema>` +
+const identifierCII = `<documentIdentifier path="a:Context/b:ID"><namespace prefix="a" uri="urn:a"/><namespace prefix="b" uri="urn:b"/></documentIdentifier>`
+
+const syntaxCII = `<syntax id="cii" application="invoice" namespace="urn:cii" root="CrossIndustryInvoice"><name>CII</name>` + identifierCII + `<version id="D16B"><schema>` +
 	`<file path="main/a.xsd" sha256="%s" entry="true"><url>https://schema.example/a.xsd</url></file>` +
 	`<file path="common/b.xsd" sha256="%s"><url>https://dead.example/b.xsd</url><url>https://schema.example/b.xsd</url></file>` +
 	`</schema><license url="` + licenseS + `"/></version></syntax>`
 
-// release is a release file without a signature, in format 3.
+// release is a release file without a signature, in format 4.
 func release(major, number int, attr, checks string) string {
-	return fmt.Sprintf(`<updates xmlns="%s" schemaVersion="3" major="%d" number="%d" issued="%s" commit="%s" %s>%s%s%s</updates>`,
+	return fmt.Sprintf(`<updates xmlns="%s" schemaVersion="4" major="%d" number="%d" issued="%s" commit="%s" %s>%s%s%s</updates>`,
 		namespace, major, number, now.Format(timeLayout), commitA, attr, applicationInvoice,
 		fmt.Sprintf(syntaxCII, hash([]byte("a")), hash([]byte("b"))), checks)
 }

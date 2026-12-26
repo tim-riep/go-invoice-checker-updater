@@ -20,7 +20,7 @@ It writes no files. [example_test.go](example_test.go) shows a whole run.
 ## Set up
 
 ```go
-u, err := updater.New(updater.Config{Store: store, Engine: "1.2"})
+u, err := updater.New(updater.Config{Store: store, Engine: "1.3"})
 ```
 
 `Engine` is the version of the application, compared with `minEngine`. `Store`
@@ -34,7 +34,7 @@ root certificate its releases are signed under:
 
 ```go
 root, err := updater.ParseCertificate(pem)
-u, err := updater.New(updater.Config{Store: store, Engine: "1.2", Repository: "owner/name", Root: root})
+u, err := updater.New(updater.Config{Store: store, Engine: "1.3", Repository: "owner/name", Root: root})
 ```
 
 Instances may share a store: they then share files and consents, but each
@@ -62,6 +62,11 @@ application and syntax. `Release.Select` chooses the checks of an application
 for the syntax, identifier and date of a document; for invoices these are BT-24
 and BT-2. If it returns no items, the document has not been checked, and the
 result must say so.
+
+Since format 4, `Syntax.DocumentIdentifier` says where a document has its
+identifier, and `Release.Countries` lists the checks of a country by usage.
+`Select` does not use the countries: how to find the country of a document is
+not defined yet.
 
 ## Licences
 
