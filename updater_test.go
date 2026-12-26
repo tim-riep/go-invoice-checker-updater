@@ -147,7 +147,7 @@ func TestInternalCheckIsNew(t *testing.T) {
 func TestUnreadableMajor(t *testing.T) {
 	k := newKit(t)
 	k.use(simple("a"))
-	k.publish(2, 0, true, strings.Replace(release(2, 0, "", simple("a")), `schemaVersion="3"`, `schemaVersion="4"`, 1))
+	k.publish(2, 0, true, strings.Replace(release(2, 0, "", simple("a")), `schemaVersion="4"`, `schemaVersion="5"`, 1))
 	k.publish(1, 1, false, release(1, 1, "", simple("a")))
 	s, err := k.Update(t.Context())
 	if err != nil || s.Release.Tag() != "v1.1" || s.NewMajor != nil || !hasWarning(s.Warnings, WarnUnreadable) {
@@ -282,7 +282,7 @@ func TestVerifyRefuses(t *testing.T) {
 		"DTD":                "<!DOCTYPE updates>" + signed,
 		"comment":            strings.Replace(signed, "<name>", "<!-- x --><name>", 1),
 		"in the future":      string(sign(t, strings.Replace(good, "2026-06-15", "2026-06-16", 1), k.signer, k.inter)),
-		"unknown format":     string(sign(t, strings.Replace(good, `schemaVersion="3"`, `schemaVersion="4"`, 1), k.signer, k.inter)),
+		"unknown format":     string(sign(t, strings.Replace(good, `schemaVersion="4"`, `schemaVersion="5"`, 1), k.signer, k.inter)),
 		"not in the schema":  string(sign(t, strings.Replace(good, "<name>", "<x/><name>", 1), k.signer, k.inter)),
 		"cycle": string(sign(t, release(1, 0, "", check("a", "", "urn:a", version("1", "2026-01-01", "", `<requires check="b" version="1"/>`, "a", licenseA))+
 			check("b", "", "urn:b", version("1", "2026-01-01", "", `<requires check="a" version="1"/>`, "b", licenseA))), k.signer, k.inter)),
@@ -307,7 +307,7 @@ func TestVerifyRefuses(t *testing.T) {
 
 // A second application, with a syntax of its own.
 const twoApplications = applicationInvoice + `<application id="other"><name>Other</name><description>Test</description></application>` +
-	`<syntax id="form" application="other" namespace="urn:form" root="Form"><name>Form</name><version id="1"><schema>` +
+	`<syntax id="form" application="other" namespace="urn:form" root="Form"><name>Form</name><documentIdentifier path="f:ID"><namespace prefix="f" uri="urn:form"/></documentIdentifier><version id="1"><schema>` +
 	`<file path="f.xsd" sha256="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" entry="true"><url>https://schema.example/f.xsd</url></file>` +
 	`</schema><license url="` + licenseS + `"/></version></syntax>`
 
@@ -348,11 +348,12 @@ func TestApplications(t *testing.T) {
 
 // Files from before the applications belong to invoices.
 func TestOlderFormats(t *testing.T) {
-	format3 := release(1, 0, "", simple("a"))
+	format4 := release(1, 0, "", simple("a"))
+	format3 := strings.NewReplacer(`schemaVersion="4"`, `schemaVersion="3"`, identifierCII, "").Replace(format4)
 	format2 := strings.NewReplacer(`schemaVersion="3"`, `schemaVersion="2"`, applicationInvoice, "", ` application="invoice"`, "").Replace(format3)
 	start, end := strings.Index(format2, "<syntax "), strings.Index(format2, "</syntax>")+len("</syntax>")
 	format1 := strings.Replace(format2[:start]+format2[end:], `schemaVersion="2"`, `schemaVersion="1"`, 1)
-	for version, doc := range []string{format1, format2, format3} {
+	for version, doc := range []string{format1, format2, format3, format4} {
 		k := newKit(t)
 		k.publish(1, 0, true, doc)
 		r := k.confirm()
@@ -362,8 +363,46 @@ func TestOlderFormats(t *testing.T) {
 		if s := r.Syntax("cii"); version > 0 && s.Application != ApplicationInvoice {
 			t.Errorf("format %d: got %+v", version+1, s)
 		}
+		if s := r.Syntax("cii"); version > 0 && (s.DocumentIdentifier != nil) != (version == 3) {
+			t.Errorf("format %d: got %+v", version+1, s)
+		}
 		if got, err := r.Select(Query{ApplicationInvoice, "cii", "urn:a", "2026-02-01"}); err != nil || len(got.Items) != 1 {
 			t.Errorf("format %d: got %+v, %v", version+1, got, err)
+		}
+	}
+}
+
+func TestCountries(t *testing.T) {
+	const country = `<country code="DE" application="invoice"><usage id="ALWAYS"><check ref="a"/></usage>` +
+		`<usage id="public"><name>Public sector</name><check ref="a"/><check ref="b"/></usage></country>`
+	k := newKit(t)
+	doc := release(1, 0, "", country+simple("a")+simple("b"))
+	k.publish(1, 0, true, doc)
+	r := k.confirm()
+	c := r.Country("DE", ApplicationInvoice)
+	if c == nil || r.Country("DE", "other") != nil || r.Country("FR", ApplicationInvoice) != nil {
+		t.Fatalf("got %+v", r.Countries)
+	}
+	if u := c.Usage(UsageAlways); u == nil || len(u.Checks) != 1 || u.Checks[0].ID != "a" {
+		t.Errorf("got %+v", u)
+	}
+	if u := c.Usage("public"); u == nil || u.Name != "Public sector" || len(u.Checks) != 2 {
+		t.Errorf("got %+v", u)
+	}
+	if d := r.Syntax("cii").DocumentIdentifier; d.Path != "a:Context/b:ID" || len(d.Namespaces) != 2 || d.Namespaces[1] != (NamespaceBinding{"b", "urn:b"}) {
+		t.Errorf("got %+v", d)
+	}
+	for name, change := range map[string][2]string{
+		"undefined check":  {`<check ref="b"/>`, `<check ref="x"/>`},
+		"unbound prefix":   {`path="a:Context/b:ID"`, `path="a:Context/c:ID"`},
+		"in an old format": {`schemaVersion="4"`, `schemaVersion="3"`},
+	} {
+		bad := strings.Replace(doc, change[0], change[1], 1)
+		if bad == doc {
+			t.Fatalf("%s: nothing was changed", name)
+		}
+		if _, _, err := verifySignature(sign(t, bad, k.signer, k.inter), k.root.Certificate, now); err == nil {
+			t.Errorf("%s: accepted", name)
 		}
 	}
 }

@@ -16,7 +16,7 @@ const (
 	timeLayout = "2006-01-02T15:04:05Z"
 
 	// maxSchemaVersion is the newest format this library reads.
-	maxSchemaVersion = 3
+	maxSchemaVersion = 4
 	// firstApplications is the first format that defines the applications.
 	firstApplications = 3
 )
@@ -24,6 +24,10 @@ const (
 // ApplicationInvoice is the application of electronic invoices. Everything in
 // releases with a SchemaVersion below 3 belongs to it.
 const ApplicationInvoice = "invoice"
+
+// UsageAlways is the id of the usage whose checks apply to every document of a
+// country, whatever its identifier.
+const UsageAlways = "ALWAYS"
 
 // Status of a version.
 const (
@@ -44,6 +48,7 @@ type Release struct {
 	SupportedUntil string        `xml:"supportedUntil,attr"`
 	Applications   []Application `xml:"application"` // never empty
 	Syntaxes       []Syntax      `xml:"syntax"`      // none in files with SchemaVersion 1
+	Countries      []Country     `xml:"country"`     // none in files with SchemaVersion below 4
 	Checks         []Check       `xml:"check"`
 
 	// Warnings do not stop a check but must be visible in its result.
@@ -75,12 +80,50 @@ type Application struct {
 // Syntax says what the id of a syntax stands for: the root element of its
 // documents, and its versions.
 type Syntax struct {
-	ID          string          `xml:"id,attr"`
-	Application string          `xml:"application,attr"`
-	Namespace   string          `xml:"namespace,attr"`
-	Root        string          `xml:"root,attr"`
-	Name        string          `xml:"name"`
-	Versions    []SyntaxVersion `xml:"version"`
+	ID          string `xml:"id,attr"`
+	Application string `xml:"application,attr"`
+	Namespace   string `xml:"namespace,attr"`
+	Root        string `xml:"root,attr"`
+	Name        string `xml:"name"`
+	// DocumentIdentifier is nil in files with SchemaVersion below 4.
+	DocumentIdentifier *DocumentIdentifier `xml:"documentIdentifier"`
+	Versions           []SyntaxVersion     `xml:"version"`
+}
+
+// DocumentIdentifier says where a document has its identifier, the value to
+// pass to Select. A document may have none there, or several.
+type DocumentIdentifier struct {
+	// Path is an XPath from the root element, made of element names with
+	// prefixes only, such as "a:Context/b:ID".
+	Path string `xml:"path,attr"`
+	// Namespaces bind the prefixes of Path. The document may use others.
+	Namespaces []NamespaceBinding `xml:"namespace"`
+}
+
+// NamespaceBinding binds a prefix.
+type NamespaceBinding struct {
+	Prefix string `xml:"prefix,attr"`
+	URI    string `xml:"uri,attr"`
+}
+
+// Country says what is checked in a country, for the documents of one
+// application. How to find the country of a document is up to the application.
+type Country struct {
+	Code        string  `xml:"code,attr"` // ISO 3166-1 alpha-2, such as DE
+	Application string  `xml:"application,attr"`
+	Usages      []Usage `xml:"usage"`
+}
+
+// Usage is a list of checks for one purpose.
+type Usage struct {
+	ID     string     `xml:"id,attr"` // can be UsageAlways
+	Name   string     `xml:"name"`    // empty for UsageAlways
+	Checks []CheckRef `xml:"check"`
+}
+
+// CheckRef names a check without a version, which follows from the date.
+type CheckRef struct {
+	ID string `xml:"ref,attr"`
 }
 
 // SyntaxVersion is a version of a syntax with the files of its official schema.
@@ -188,6 +231,26 @@ func (r *Release) Check(id string) *Check {
 	for i := range r.Checks {
 		if r.Checks[i].ID == id {
 			return &r.Checks[i]
+		}
+	}
+	return nil
+}
+
+// Country returns the country with a code for an application, or nil.
+func (r *Release) Country(code, application string) *Country {
+	for i := range r.Countries {
+		if r.Countries[i].Code == code && r.Countries[i].Application == application {
+			return &r.Countries[i]
+		}
+	}
+	return nil
+}
+
+// Usage returns the usage with an id, or nil.
+func (c *Country) Usage(id string) *Usage {
+	for i := range c.Usages {
+		if c.Usages[i].ID == id {
+			return &c.Usages[i]
 		}
 	}
 	return nil

@@ -35,7 +35,7 @@ func ask(question string) updater.Decision {
 
 func Example() {
 	ctx := context.Background()
-	u, err := updater.New(updater.Config{Store: &store{}, Engine: "1.2"})
+	u, err := updater.New(updater.Config{Store: &store{}, Engine: "1.3"})
 	if err != nil {
 		log.Fatal(err)
 	}

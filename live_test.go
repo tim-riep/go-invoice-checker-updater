@@ -12,7 +12,7 @@ func TestLive(t *testing.T) {
 		t.Skip("set UPDATER_LIVE to use the network")
 	}
 	store := &memStore{data: map[string][]byte{}}
-	u, err := New(Config{Store: store, Engine: "1.2"})
+	u, err := New(Config{Store: store, Engine: "1.3"})
 	if err != nil {
 		t.Fatal(err)
 	}

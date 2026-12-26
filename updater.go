@@ -56,7 +56,7 @@ type Store interface {
 // Config sets up an [Updater]. Store and Engine are required.
 type Config struct {
 	Store Store
-	// Engine is the version of the application, such as "1.2". Checks with a
+	// Engine is the version of the application, such as "1.3". Checks with a
 	// higher minEngine are not used.
 	Engine string
 
