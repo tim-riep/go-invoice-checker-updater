@@ -16,8 +16,14 @@ const (
 	timeLayout = "2006-01-02T15:04:05Z"
 
 	// maxSchemaVersion is the newest format this library reads.
-	maxSchemaVersion = 2
+	maxSchemaVersion = 3
+	// firstApplications is the first format that defines the applications.
+	firstApplications = 3
 )
+
+// ApplicationInvoice is the application of electronic invoices. Everything in
+// releases with a SchemaVersion below 3 belongs to it.
+const ApplicationInvoice = "invoice"
 
 // Status of a version.
 const (
@@ -35,9 +41,10 @@ type Release struct {
 	Commit        string `xml:"commit,attr"`
 	// SupportedUntil is the last day of maintenance, empty while the major has
 	// no successor.
-	SupportedUntil string   `xml:"supportedUntil,attr"`
-	Syntaxes       []Syntax `xml:"syntax"` // none in files with SchemaVersion 1
-	Checks         []Check  `xml:"check"`
+	SupportedUntil string        `xml:"supportedUntil,attr"`
+	Applications   []Application `xml:"application"` // never empty
+	Syntaxes       []Syntax      `xml:"syntax"`      // none in files with SchemaVersion 1
+	Checks         []Check       `xml:"check"`
 
 	// Warnings do not stop a check but must be visible in its result.
 	Warnings []Warning `xml:"-"`
@@ -57,14 +64,23 @@ func parseTag(s string) (major, number int, ok bool) {
 	return major, number, major > 0 && number >= 0 && tag(major, number) == s
 }
 
+// Application is a kind of document that is checked, such as invoices. Every
+// syntax and check belongs to one.
+type Application struct {
+	ID          string `xml:"id,attr"`
+	Name        string `xml:"name"`
+	Description string `xml:"description"`
+}
+
 // Syntax says what the id of a syntax stands for: the root element of its
 // documents, and its versions.
 type Syntax struct {
-	ID        string          `xml:"id,attr"`
-	Namespace string          `xml:"namespace,attr"`
-	Root      string          `xml:"root,attr"`
-	Name      string          `xml:"name"`
-	Versions  []SyntaxVersion `xml:"version"`
+	ID          string          `xml:"id,attr"`
+	Application string          `xml:"application,attr"`
+	Namespace   string          `xml:"namespace,attr"`
+	Root        string          `xml:"root,attr"`
+	Name        string          `xml:"name"`
+	Versions    []SyntaxVersion `xml:"version"`
 }
 
 // SyntaxVersion is a version of a syntax with the files of its official schema.
@@ -84,8 +100,9 @@ type SchemaFile struct {
 
 // Check is one kind of check with all its versions.
 type Check struct {
-	ID        string `xml:"id,attr"`
-	MinEngine string `xml:"minEngine,attr"`
+	ID          string `xml:"id,attr"`
+	Application string `xml:"application,attr"`
+	MinEngine   string `xml:"minEngine,attr"`
 	// Internal checks run only because another check requires them. They must
 	// not be offered on their own.
 	Internal    bool         `xml:"internal,attr"`
@@ -95,8 +112,8 @@ type Check struct {
 	Versions    []Version    `xml:"version"`
 }
 
-// Identifier is a value of BT-24 and what it stands for: CORE, CIUS or
-// EXTENSION.
+// Identifier is a value that documents name their rules with, for invoices
+// BT-24, and what it stands for: CORE, CIUS or EXTENSION.
 type Identifier struct {
 	Type  string `xml:"type,attr"`
 	Value string `xml:",chardata"`
@@ -156,6 +173,16 @@ type LicenseLink struct {
 	URL  string `xml:"url,attr"`
 }
 
+// Application returns the application with an id, or nil.
+func (r *Release) Application(id string) *Application {
+	for i := range r.Applications {
+		if r.Applications[i].ID == id {
+			return &r.Applications[i]
+		}
+	}
+	return nil
+}
+
 // Check returns the check with an id, or nil.
 func (r *Release) Check(id string) *Check {
 	for i := range r.Checks {
@@ -201,7 +228,7 @@ func (r *Release) publicChecks() []CheckInfo {
 	var out []CheckInfo
 	for _, c := range r.Checks {
 		if !c.Internal {
-			out = append(out, CheckInfo{ID: c.ID, Name: c.Name, Description: c.Description})
+			out = append(out, CheckInfo{ID: c.ID, Application: c.Application, Name: c.Name, Description: c.Description})
 		}
 	}
 	return out
@@ -215,7 +242,23 @@ func parseRelease(doc []byte) (*Release, error) {
 	if err := xml.Unmarshal(doc, &r); err != nil {
 		return nil, err
 	}
+	r.Release.fillApplications()
 	return &r.Release, r.Release.validate()
+}
+
+// fillApplications adds what older formats leave out.
+func (r *Release) fillApplications() {
+	if r.SchemaVersion >= firstApplications {
+		return
+	}
+	r.Applications = []Application{{ApplicationInvoice, "Electronic invoices",
+		"Invoices and credit notes with the semantic model of EN 16931"}}
+	for i := range r.Syntaxes {
+		r.Syntaxes[i].Application = ApplicationInvoice
+	}
+	for i := range r.Checks {
+		r.Checks[i].Application = ApplicationInvoice
+	}
 }
 
 // validate checks what the schema cannot and what the rest of the library
@@ -257,8 +300,11 @@ func (r *Release) validate() error {
 			}
 			versions[v.ID] = true
 			for _, q := range v.Requires {
-				if dep := r.Check(q.Check); dep == nil || dep.Version(q.Version) == nil {
+				dep := r.Check(q.Check)
+				if dep == nil || dep.Version(q.Version) == nil {
 					fail("%s %s requires %s %s, which is not in the release", c.ID, v.ID, q.Check, q.Version)
+				} else if dep.Application != c.Application {
+					fail("%s %s requires %s of another application", c.ID, v.ID, q.Check)
 				}
 			}
 			for _, a := range v.Artifacts {

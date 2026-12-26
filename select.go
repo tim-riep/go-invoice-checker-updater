@@ -6,11 +6,16 @@ import (
 	"time"
 )
 
-// Query describes an invoice.
+// Query describes a document to check.
 type Query struct {
-	Identifier string // BT-24, exactly as in the invoice
-	Syntax     string // see SyntaxOf
-	IssueDate  string // BT-2, 2006-01-02
+	Application string // such as ApplicationInvoice
+	Syntax      string // id, see SyntaxOf
+	// Identifier is what the document names its rules with, character by
+	// character. For invoices it is BT-24.
+	Identifier string
+	// Date selects the version, in the form 2006-01-02. For invoices it is the
+	// issue date, BT-2.
+	Date string
 }
 
 // Selection says which versions apply to an invoice.
@@ -28,16 +33,19 @@ type Skipped struct {
 	Reason string
 }
 
-// Select returns the checks that apply to an invoice, each in the version that
+// Select returns the checks of an application that apply to a document, each in the version that
 // was in force on its date.
 func (r *Release) Select(q Query) (Selection, error) {
 	var s Selection
-	if _, err := time.Parse(dateLayout, q.IssueDate); err != nil {
-		return s, fmt.Errorf("issue date: %w", err)
+	if _, err := time.Parse(dateLayout, q.Date); err != nil {
+		return s, fmt.Errorf("date: %w", err)
+	}
+	if r.Application(q.Application) == nil {
+		return s, fmt.Errorf("release %s does not know the application %q", r.Tag(), q.Application)
 	}
 	for i := range r.Checks {
 		c := &r.Checks[i]
-		if c.Internal || !c.knows(q.Identifier) {
+		if c.Internal || c.Application != q.Application || !c.knows(q.Identifier) {
 			continue
 		}
 		skip := func(format string, args ...any) {
@@ -47,12 +55,12 @@ func (r *Release) Select(q Query) (Selection, error) {
 			skip("needs version %s of the application", c.MinEngine)
 			continue
 		}
-		v := c.inForce(q.IssueDate)
+		v := c.inForce(q.Date)
 		switch {
 		case v == nil:
-			skip("no version applies on %s", q.IssueDate)
+			skip("no version applies on %s", q.Date)
 		case !hasIdentifier(c.Identifiers, q.Identifier) && !hasIdentifier(v.Identifiers, q.Identifier):
-			skip("version %s, which applies on %s, does not have the identifier", v.ID, q.IssueDate)
+			skip("version %s, which applies on %s, does not have the identifier", v.ID, q.Date)
 		case !slices.ContainsFunc(v.Artifacts, func(a Artifact) bool { return slices.Contains(a.Syntaxes(), q.Syntax) }):
 			skip("version %s has nothing for the syntax %s", v.ID, q.Syntax)
 		default:
@@ -93,25 +101,29 @@ func (c *Check) inForce(date string) *Version {
 	return best
 }
 
-// SyntaxOf returns the id of the syntax of a document with this root element,
-// or "" if the release does not know it.
-func (r *Release) SyntaxOf(namespace, root string) string {
+// SyntaxOf returns the syntax of a document with this root element, or nil if
+// the release does not know it. Its Application says what kind of document it
+// is.
+func (r *Release) SyntaxOf(namespace, root string) *Syntax {
 	syntaxes := r.Syntaxes
 	if r.SchemaVersion == 1 {
 		syntaxes = firstSyntaxes
 	}
-	for _, s := range syntaxes {
-		if s.Namespace == namespace && s.Root == root {
-			return s.ID
+	for i := range syntaxes {
+		if syntaxes[i].Namespace == namespace && syntaxes[i].Root == root {
+			return &syntaxes[i]
 		}
 	}
-	return ""
+	return nil
 }
 
 // firstSyntaxes are those that files with SchemaVersion 1 use without a
-// definition.
+// definition. They have no versions.
 var firstSyntaxes = []Syntax{
-	{ID: "cii", Namespace: "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100", Root: "CrossIndustryInvoice"},
-	{ID: "ubl-creditnote", Namespace: "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2", Root: "CreditNote"},
-	{ID: "ubl-invoice", Namespace: "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2", Root: "Invoice"},
+	{ID: "cii", Application: ApplicationInvoice, Name: "UN/CEFACT Cross Industry Invoice",
+		Namespace: "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100", Root: "CrossIndustryInvoice"},
+	{ID: "ubl-creditnote", Application: ApplicationInvoice, Name: "UBL Credit Note",
+		Namespace: "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2", Root: "CreditNote"},
+	{ID: "ubl-invoice", Application: ApplicationInvoice, Name: "UBL Invoice",
+		Namespace: "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2", Root: "Invoice"},
 }

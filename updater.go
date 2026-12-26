@@ -56,7 +56,7 @@ type Store interface {
 // Config sets up an [Updater]. Store and Engine are required.
 type Config struct {
 	Store Store
-	// Engine is the version of the application, such as "1.1". Checks with a
+	// Engine is the version of the application, such as "1.2". Checks with a
 	// higher minEngine are not used.
 	Engine string
 
@@ -166,6 +166,7 @@ type Warning struct {
 // CheckInfo describes a check for people.
 type CheckInfo struct {
 	ID          string `json:"id"`
+	Application string `json:"application"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
