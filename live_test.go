@@ -12,7 +12,7 @@ func TestLive(t *testing.T) {
 		t.Skip("set UPDATER_LIVE to use the network")
 	}
 	store := &memStore{data: map[string][]byte{}}
-	u, err := New(Config{Store: store, Engine: "1.1"})
+	u, err := New(Config{Store: store, Engine: "1.2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestLive(t *testing.T) {
 	const xrechnung = "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
 	var items []Item
 	for _, syntax := range []string{"cii", "ubl-invoice", "ubl-creditnote"} {
-		selected, err := r.Select(Query{xrechnung, syntax, time.Now().Format(dateLayout)})
+		selected, err := r.Select(Query{ApplicationInvoice, syntax, xrechnung, time.Now().Format(dateLayout)})
 		if err != nil || len(selected.Items) == 0 {
 			t.Fatalf("%s: got %+v, %v", syntax, selected, err)
 		}

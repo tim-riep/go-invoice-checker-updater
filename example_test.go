@@ -35,7 +35,7 @@ func ask(question string) updater.Decision {
 
 func Example() {
 	ctx := context.Background()
-	u, err := updater.New(updater.Config{Store: &store{}, Engine: "1.1"})
+	u, err := updater.New(updater.Config{Store: &store{}, Engine: "1.2"})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -51,15 +51,20 @@ func Example() {
 		}
 	}
 
-	// For an invoice: which checks apply?
+	// For a document: which checks apply?
 	release, err := u.Release(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
+	syntax := release.SyntaxOf("urn:oasis:names:specification:ubl:schema:xsd:Invoice-2", "Invoice")
+	if syntax == nil {
+		log.Fatal("unknown kind of document")
+	}
 	selection, err := release.Select(updater.Query{
-		Identifier: "urn:cen.eu:en16931:2017",
-		Syntax:     release.SyntaxOf("urn:oasis:names:specification:ubl:schema:xsd:Invoice-2", "Invoice"),
-		IssueDate:  "2026-12-01",
+		Application: syntax.Application,
+		Syntax:      syntax.ID,
+		Identifier:  "urn:cen.eu:en16931:2017", // BT-24
+		Date:        "2026-12-01",              // BT-2
 	})
 	if err != nil {
 		log.Fatal(err)

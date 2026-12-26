@@ -13,14 +13,14 @@ The library finds, verifies and caches. The application decides and stores:
 | finds releases, checks signature, chain, revocation and schema | confirms a new major |
 | names the licence of a download and fetches its text | accepts or refuses it |
 | downloads, compares hashes, unpacks, looks into the cache first | keeps the data behind `Store` |
-| selects the checks for an invoice | runs them |
+| selects the checks for a document | runs them |
 
 It writes no files. [example_test.go](example_test.go) shows a whole run.
 
 ## Set up
 
 ```go
-u, err := updater.New(updater.Config{Store: store, Engine: "1.1"})
+u, err := updater.New(updater.Config{Store: store, Engine: "1.2"})
 ```
 
 `Engine` is the version of the application, compared with `minEngine`. `Store`
@@ -34,7 +34,7 @@ root certificate its releases are signed under:
 
 ```go
 root, err := updater.ParseCertificate(pem)
-u, err := updater.New(updater.Config{Store: store, Engine: "1.1", Repository: "owner/name", Root: root})
+u, err := updater.New(updater.Config{Store: store, Engine: "1.2", Repository: "owner/name", Root: root})
 ```
 
 Instances may share a store: they then share files and consents, but each
@@ -51,8 +51,16 @@ accepted.
 the result of a check: the major is no longer maintained, or a revocation list
 is missing or out of date.
 
-`Release.Select` chooses the checks for the identifier, syntax and date of an
-invoice. If it returns no items, the invoice has not been checked, and the
+## Applications and checks
+
+An application is a kind of document, so far only `invoice`. `Release` lists
+them, and every syntax and check names its own. In releases of the formats 1 and
+2, which do not have applications, everything belongs to `invoice`.
+
+`Release.SyntaxOf` recognises a document by its root element and so tells its
+application and syntax. `Release.Select` chooses the checks of an application
+for the syntax, identifier and date of a document; for invoices these are BT-24
+and BT-2. If it returns no items, the document has not been checked, and the
 result must say so.
 
 ## Licences

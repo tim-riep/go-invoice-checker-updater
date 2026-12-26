@@ -147,7 +147,7 @@ func TestInternalCheckIsNew(t *testing.T) {
 func TestUnreadableMajor(t *testing.T) {
 	k := newKit(t)
 	k.use(simple("a"))
-	k.publish(2, 0, true, strings.Replace(release(2, 0, "", simple("a")), `schemaVersion="2"`, `schemaVersion="3"`, 1))
+	k.publish(2, 0, true, strings.Replace(release(2, 0, "", simple("a")), `schemaVersion="3"`, `schemaVersion="4"`, 1))
 	k.publish(1, 1, false, release(1, 1, "", simple("a")))
 	s, err := k.Update(t.Context())
 	if err != nil || s.Release.Tag() != "v1.1" || s.NewMajor != nil || !hasWarning(s.Warnings, WarnUnreadable) {
@@ -282,17 +282,88 @@ func TestVerifyRefuses(t *testing.T) {
 		"DTD":                "<!DOCTYPE updates>" + signed,
 		"comment":            strings.Replace(signed, "<name>", "<!-- x --><name>", 1),
 		"in the future":      string(sign(t, strings.Replace(good, "2026-06-15", "2026-06-16", 1), k.signer, k.inter)),
-		"unknown format":     string(sign(t, strings.Replace(good, `schemaVersion="2"`, `schemaVersion="3"`, 1), k.signer, k.inter)),
+		"unknown format":     string(sign(t, strings.Replace(good, `schemaVersion="3"`, `schemaVersion="4"`, 1), k.signer, k.inter)),
 		"not in the schema":  string(sign(t, strings.Replace(good, "<name>", "<x/><name>", 1), k.signer, k.inter)),
 		"cycle": string(sign(t, release(1, 0, "", check("a", "", "urn:a", version("1", "2026-01-01", "", `<requires check="b" version="1"/>`, "a", licenseA))+
 			check("b", "", "urn:b", version("1", "2026-01-01", "", `<requires check="a" version="1"/>`, "b", licenseA))), k.signer, k.inter)),
 		"missing requirement": string(sign(t, release(1, 0, "", check("a", "", "urn:a", version("1", "2026-01-01", "", `<requires check="b" version="1"/>`, "a", licenseA))), k.signer, k.inter)),
+		"no application":      string(sign(t, strings.Replace(good, `minEngine="1.0" application="invoice"`, `minEngine="1.0"`, 1), k.signer, k.inter)),
+		"application unknown": string(sign(t, strings.ReplaceAll(good, `application="invoice"`, `application="other"`), k.signer, k.inter)),
+		"requires another application": string(sign(t, strings.Replace(release(1, 0, "", check("a", "", "urn:a", version("1", "2026-01-01", "", `<requires check="b" version="1"/>`, "a", licenseA))+
+			strings.Replace(check("b", `application="other"`, "urn:b", version("1", "2026-01-01", "", "", "b", licenseA)), `syntax="cii"`, `syntax="form"`, 1)),
+			applicationInvoice, twoApplications, 1), k.signer, k.inter)),
 		"path that leads out": string(sign(t, strings.Replace(good, "common/b.xsd", "../b.xsd", 1), k.signer, k.inter)),
 	} {
+		if doc == signed {
+			t.Errorf("%s: nothing was changed", name)
+		}
 		if err := verify(doc); err == nil {
 			t.Errorf("%s: accepted", name)
 		} else if testing.Verbose() {
 			t.Logf("%s: %v", name, err)
+		}
+	}
+}
+
+// A second application, with a syntax of its own.
+const twoApplications = applicationInvoice + `<application id="other"><name>Other</name><description>Test</description></application>` +
+	`<syntax id="form" application="other" namespace="urn:form" root="Form"><name>Form</name><version id="1"><schema>` +
+	`<file path="f.xsd" sha256="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" entry="true"><url>https://schema.example/f.xsd</url></file>` +
+	`</schema><license url="` + licenseS + `"/></version></syntax>`
+
+func TestApplications(t *testing.T) {
+	k := newKit(t)
+	k.use(simple("a"))
+	// Both applications use the same identifier.
+	form := strings.Replace(check("f", `application="other"`, "urn:a", version("1", "2026-01-01", "", "", "f1", licenseA)), `syntax="cii"`, `syntax="form"`, 1)
+	k.publish(2, 0, true, strings.Replace(release(2, 0, "", simple("a")+form), applicationInvoice, twoApplications, 1))
+	k.publish(1, 1, false, release(1, 1, "", simple("a")))
+	s, err := k.Update(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := s.NewMajor.New; len(n) != 1 || n[0].Application != "other" {
+		t.Errorf("got %+v", n)
+	}
+	if _, err := s.Release.Select(Query{"other", "form", "urn:a", "2026-02-01"}); err == nil {
+		t.Error("an application that is not in the release was accepted")
+	}
+	r, err := k.Confirm(t.Context(), *s.NewMajor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Applications) != 2 || r.Application("other").Name != "Other" {
+		t.Errorf("got %+v", r.Applications)
+	}
+	for _, tt := range [][3]string{{"invoice", "cii", "a 1 cii"}, {"other", "form", "f 1 form"}} {
+		got, err := r.Select(Query{tt[0], tt[1], "urn:a", "2026-02-01"})
+		if err != nil || len(got.Items) != 1 || got.Items[0].String() != tt[2] || len(got.Skipped) > 0 {
+			t.Errorf("%s: got %+v, %v", tt[0], got, err)
+		}
+	}
+	if got := r.SyntaxOf("urn:form", "Form"); got == nil || got.Application != "other" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// Files from before the applications belong to invoices.
+func TestOlderFormats(t *testing.T) {
+	format3 := release(1, 0, "", simple("a"))
+	format2 := strings.NewReplacer(`schemaVersion="3"`, `schemaVersion="2"`, applicationInvoice, "", ` application="invoice"`, "").Replace(format3)
+	start, end := strings.Index(format2, "<syntax "), strings.Index(format2, "</syntax>")+len("</syntax>")
+	format1 := strings.Replace(format2[:start]+format2[end:], `schemaVersion="2"`, `schemaVersion="1"`, 1)
+	for version, doc := range []string{format1, format2, format3} {
+		k := newKit(t)
+		k.publish(1, 0, true, doc)
+		r := k.confirm()
+		if r.SchemaVersion != version+1 || len(r.Applications) != 1 || r.Application(ApplicationInvoice) == nil || r.Check("a").Application != ApplicationInvoice {
+			t.Errorf("format %d: got %+v", version+1, r)
+		}
+		if s := r.Syntax("cii"); version > 0 && s.Application != ApplicationInvoice {
+			t.Errorf("format %d: got %+v", version+1, s)
+		}
+		if got, err := r.Select(Query{ApplicationInvoice, "cii", "urn:a", "2026-02-01"}); err != nil || len(got.Items) != 1 {
+			t.Errorf("format %d: got %+v, %v", version+1, got, err)
 		}
 	}
 }
@@ -319,7 +390,7 @@ func TestSelect(t *testing.T) {
 		{"urn:new", "2026-02-01", "cii", "skipped new"},
 		{"urn:A", "2026-07-01", "cii", ""},
 	} {
-		s, err := r.Select(Query{tt.identifier, tt.syntax, tt.date})
+		s, err := r.Select(Query{ApplicationInvoice, tt.syntax, tt.identifier, tt.date})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -334,14 +405,14 @@ func TestSelect(t *testing.T) {
 			t.Errorf("%+v: got %v", tt, got)
 		}
 	}
-	if _, err := r.Select(Query{"urn:a", "cii", "20260101"}); err == nil {
+	if _, err := r.Select(Query{ApplicationInvoice, "cii", "urn:a", "20260101"}); err == nil {
 		t.Error("a date in another form was accepted")
 	}
-	if got := r.SyntaxOf("urn:cii", "CrossIndustryInvoice"); got != "cii" {
-		t.Errorf("got %q", got)
+	if got := r.SyntaxOf("urn:cii", "CrossIndustryInvoice"); got == nil || got.ID != "cii" || got.Application != "invoice" {
+		t.Errorf("got %+v", got)
 	}
 	old := Release{SchemaVersion: 1}
-	if got := old.SyntaxOf("urn:oasis:names:specification:ubl:schema:xsd:Invoice-2", "Invoice"); got != "ubl-invoice" {
-		t.Errorf("got %q", got)
+	if got := old.SyntaxOf("urn:oasis:names:specification:ubl:schema:xsd:Invoice-2", "Invoice"); got == nil || got.ID != "ubl-invoice" || got.Application != "invoice" {
+		t.Errorf("got %+v", got)
 	}
 }
