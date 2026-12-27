@@ -64,7 +64,8 @@ func Example() {
 		Application: syntax.Application,
 		Syntax:      syntax.ID,
 		Identifier:  "urn:cen.eu:en16931:2017", // BT-24
-		Date:        "2026-12-01",              // BT-2
+		Date:        "2026-12-01",              // the day it was received
+		Country:     "DE",
 	})
 	if err != nil {
 		log.Fatal(err)

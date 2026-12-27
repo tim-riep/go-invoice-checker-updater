@@ -60,13 +60,14 @@ them, and every syntax and check names its own. In releases of the formats 1 and
 `Release.SyntaxOf` recognises a document by its root element and so tells its
 application and syntax. `Release.Select` chooses the checks of an application
 for the syntax, identifier and date of a document; for invoices these are BT-24
-and BT-2. If it returns no items, the document has not been checked, and the
-result must say so.
+and the day of receipt. With a `Country` it adds the checks that apply to every
+document there, unless a chosen check requires them already. `Release.Expand`
+lists what all of them require, without a request. If `Select` returns no items,
+the document has not been checked, and the result must say so.
 
 Since format 4, `Syntax.DocumentIdentifier` says where a document has its
-identifier, and `Release.Countries` lists the checks of a country by usage.
-`Select` does not use the countries: how to find the country of a document is
-not defined yet.
+identifier, and `Release.Countries` lists the checks of a country by usage. The
+application knows the country; it is not taken from the document.
 
 ## Licences
 
