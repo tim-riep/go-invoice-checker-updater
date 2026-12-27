@@ -43,7 +43,7 @@ func TestLive(t *testing.T) {
 	const xrechnung = "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
 	var items []Item
 	for _, syntax := range []string{"cii", "ubl-invoice", "ubl-creditnote"} {
-		selected, err := r.Select(Query{ApplicationInvoice, syntax, xrechnung, time.Now().Format(dateLayout)})
+		selected, err := r.Select(Query{ApplicationInvoice, syntax, xrechnung, time.Now().Format(dateLayout), "DE"})
 		if err != nil || len(selected.Items) == 0 {
 			t.Fatalf("%s: got %+v, %v", syntax, selected, err)
 		}

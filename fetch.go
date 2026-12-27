@@ -112,6 +112,20 @@ func (u *Updater) Fetch(ctx context.Context, items []Item, answers ...Answer) ([
 	return out, nil
 }
 
+// Expand returns items and all they require, each once and in the order to run
+// them. It makes no requests and needs no consent.
+func (r *Release) Expand(items []Item) ([]Item, error) {
+	units, err := r.units(items)
+	if err != nil {
+		return nil, err
+	}
+	var out []Item
+	for _, n := range units {
+		out = append(out, n.item)
+	}
+	return out, nil
+}
+
 // unit is an item with its own artifacts, without what it requires.
 type unit struct {
 	item    Item

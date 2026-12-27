@@ -14,16 +14,21 @@ type Query struct {
 	// character. For invoices it is BT-24.
 	Identifier string
 	// Date selects the version, in the form 2006-01-02. For invoices it is the
-	// issue date, BT-2.
+	// day they were received, or today.
 	Date string
+	// Country is optional, an ISO 3166-1 alpha-2 code such as DE. It adds the
+	// checks that apply to every document there, see UsageAlways. A country the
+	// release does not know adds nothing.
+	Country string
 }
 
-// Selection says which versions apply to an invoice.
+// Selection says which versions apply to a document.
 type Selection struct {
 	// Items are what to pass to Fetch. If there are none, the result must say
 	// so and not look like a passed check.
 	Items []Item
-	// Skipped are checks that know the identifier but do not apply.
+	// Skipped are checks that know the identifier, or belong to the country, but
+	// do not apply.
 	Skipped []Skipped
 }
 
@@ -33,8 +38,11 @@ type Skipped struct {
 	Reason string
 }
 
-// Select returns the checks of an application that apply to a document, each in the version that
-// was in force on its date.
+// Select returns the checks of an application that apply to a document, each in
+// the version that was in force on its date.
+//
+// A check that applies to every document of the country is left out if another
+// one requires it already: then the version counts that the other one names.
 func (r *Release) Select(q Query) (Selection, error) {
 	var s Selection
 	if _, err := time.Parse(dateLayout, q.Date); err != nil {
@@ -43,31 +51,62 @@ func (r *Release) Select(q Query) (Selection, error) {
 	if r.Application(q.Application) == nil {
 		return s, fmt.Errorf("release %s does not know the application %q", r.Tag(), q.Application)
 	}
+	covered := map[string]bool{} // checks that run, on their own or as a requirement
+	apply := func(c *Check, always bool) error {
+		v, reason := r.choose(c, q, always)
+		if v == nil {
+			s.Skipped = append(s.Skipped, Skipped{c.ID, reason})
+			return nil
+		}
+		s.Items = append(s.Items, CheckItem(c.ID, v.ID, q.Syntax))
+		all, err := r.closure(c.ID, v.ID)
+		for _, required := range all {
+			covered[required.Check] = true
+		}
+		return err
+	}
 	for i := range r.Checks {
 		c := &r.Checks[i]
 		if c.Internal || c.Application != q.Application || !c.knows(q.Identifier) {
 			continue
 		}
-		skip := func(format string, args ...any) {
-			s.Skipped = append(s.Skipped, Skipped{c.ID, fmt.Sprintf(format, args...)})
+		if err := apply(c, false); err != nil {
+			return s, err
 		}
-		if !r.engine.meets(c.MinEngine) {
-			skip("needs version %s of the application", c.MinEngine)
+	}
+	country := r.Country(q.Country, q.Application)
+	if country == nil || country.Usage(UsageAlways) == nil {
+		return s, nil
+	}
+	for _, ref := range country.Usage(UsageAlways).Checks {
+		if covered[ref.ID] {
 			continue
 		}
-		v := c.inForce(q.Date)
-		switch {
-		case v == nil:
-			skip("no version applies on %s", q.Date)
-		case !hasIdentifier(c.Identifiers, q.Identifier) && !hasIdentifier(v.Identifiers, q.Identifier):
-			skip("version %s, which applies on %s, does not have the identifier", v.ID, q.Date)
-		case !slices.ContainsFunc(v.Artifacts, func(a Artifact) bool { return slices.Contains(a.Syntaxes(), q.Syntax) }):
-			skip("version %s has nothing for the syntax %s", v.ID, q.Syntax)
-		default:
-			s.Items = append(s.Items, CheckItem(c.ID, v.ID, q.Syntax))
+		// It may have been skipped above only for its identifier.
+		s.Skipped = slices.DeleteFunc(s.Skipped, func(x Skipped) bool { return x.Check == ref.ID })
+		if err := apply(r.Check(ref.ID), true); err != nil {
+			return s, err
 		}
 	}
 	return s, nil
+}
+
+// choose returns the version of a check that applies, or why none does. The
+// identifier does not matter if the check applies always.
+func (r *Release) choose(c *Check, q Query, always bool) (*Version, string) {
+	if !r.engine.meets(c.MinEngine) {
+		return nil, fmt.Sprintf("needs version %s of the application", c.MinEngine)
+	}
+	v := c.inForce(q.Date)
+	switch {
+	case v == nil:
+		return nil, "no version applies on " + q.Date
+	case !always && !hasIdentifier(c.Identifiers, q.Identifier) && !hasIdentifier(v.Identifiers, q.Identifier):
+		return nil, fmt.Sprintf("version %s, which applies on %s, does not have the identifier", v.ID, q.Date)
+	case !slices.ContainsFunc(v.Artifacts, func(a Artifact) bool { return slices.Contains(a.Syntaxes(), q.Syntax) }):
+		return nil, fmt.Sprintf("version %s has nothing for the syntax %s", v.ID, q.Syntax)
+	}
+	return v, ""
 }
 
 // knows reports whether any version of the check has the identifier.

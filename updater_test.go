@@ -325,7 +325,7 @@ func TestApplications(t *testing.T) {
 	if n := s.NewMajor.New; len(n) != 1 || n[0].Application != "other" {
 		t.Errorf("got %+v", n)
 	}
-	if _, err := s.Release.Select(Query{"other", "form", "urn:a", "2026-02-01"}); err == nil {
+	if _, err := s.Release.Select(Query{"other", "form", "urn:a", "2026-02-01", ""}); err == nil {
 		t.Error("an application that is not in the release was accepted")
 	}
 	r, err := k.Confirm(t.Context(), *s.NewMajor)
@@ -336,7 +336,7 @@ func TestApplications(t *testing.T) {
 		t.Errorf("got %+v", r.Applications)
 	}
 	for _, tt := range [][3]string{{"invoice", "cii", "a 1 cii"}, {"other", "form", "f 1 form"}} {
-		got, err := r.Select(Query{tt[0], tt[1], "urn:a", "2026-02-01"})
+		got, err := r.Select(Query{tt[0], tt[1], "urn:a", "2026-02-01", ""})
 		if err != nil || len(got.Items) != 1 || got.Items[0].String() != tt[2] || len(got.Skipped) > 0 {
 			t.Errorf("%s: got %+v, %v", tt[0], got, err)
 		}
@@ -366,9 +366,60 @@ func TestOlderFormats(t *testing.T) {
 		if s := r.Syntax("cii"); version > 0 && (s.DocumentIdentifier != nil) != (version == 3) {
 			t.Errorf("format %d: got %+v", version+1, s)
 		}
-		if got, err := r.Select(Query{ApplicationInvoice, "cii", "urn:a", "2026-02-01"}); err != nil || len(got.Items) != 1 {
+		if got, err := r.Select(Query{ApplicationInvoice, "cii", "urn:a", "2026-02-01", ""}); err != nil || len(got.Items) != 1 {
 			t.Errorf("format %d: got %+v, %v", version+1, got, err)
 		}
+	}
+}
+
+// Select adds the checks a country always wants, unless another one brings them
+// along.
+func TestSelectCountry(t *testing.T) {
+	const country = `<country code="DE" application="invoice"><usage id="ALWAYS"><check ref="core"/></usage></country>` +
+		`<country code="AT" application="invoice"><usage id="some"><name>Some</name><check ref="core"/></usage></country>`
+	core := check("core", "", "urn:core", version("1", "2026-01-01", "", `<identifier type="CIUS">urn:early</identifier>`, "x", licenseA)+
+		version("2", "2026-03-01", "", "", "x", licenseA))
+	// Version 2 does not have the identifier urn:early, but the check applies
+	// always.
+	cius := check("cius", "", "urn:cius", version("7", "2026-01-01", "", `<requires check="core" version="1"/>`, "x", licenseA))
+	k := newKit(t)
+	k.publish(1, 0, true, release(1, 0, "", country+core+cius))
+	r := k.confirm()
+	for _, tt := range []struct{ identifier, country, date, want, all string }{
+		{"urn:core", "DE", "2026-04-01", "core 2 cii", "core 2 cii"},
+		{"urn:cius", "DE", "2026-04-01", "cius 7 cii", "core 1 cii, cius 7 cii"}, // not core 2 as well
+		{"urn:other", "DE", "2026-02-01", "core 1 cii", "core 1 cii"},
+		{"", "DE", "2026-04-01", "core 2 cii", "core 2 cii"},
+		{"urn:early", "DE", "2026-04-01", "core 2 cii", "core 2 cii"},
+		{"urn:other", "DE", "2025-01-01", "skipped core", ""},
+		{"urn:other", "AT", "2026-04-01", "", ""},
+		{"urn:other", "FR", "2026-04-01", "", ""},
+		{"urn:other", "", "2026-04-01", "", ""},
+	} {
+		s, err := r.Select(Query{ApplicationInvoice, "cii", tt.identifier, tt.date, tt.country})
+		if err != nil {
+			t.Fatal(err)
+		}
+		join := func(items []Item, skipped []Skipped) string {
+			var out []string
+			for _, i := range items {
+				out = append(out, i.String())
+			}
+			for _, x := range skipped {
+				out = append(out, "skipped "+x.Check)
+			}
+			return strings.Join(out, ", ")
+		}
+		if got := join(s.Items, s.Skipped); got != tt.want {
+			t.Errorf("%+v: got %s", tt, got)
+		}
+		all, err := r.Expand(s.Items)
+		if got := join(all, nil); err != nil || got != tt.all {
+			t.Errorf("%+v: expanded to %s, %v", tt, got, err)
+		}
+	}
+	if _, err := r.Expand([]Item{CheckItem("core", "9", "")}); err == nil {
+		t.Error("expanded an unknown version")
 	}
 }
 
@@ -429,7 +480,7 @@ func TestSelect(t *testing.T) {
 		{"urn:new", "2026-02-01", "cii", "skipped new"},
 		{"urn:A", "2026-07-01", "cii", ""},
 	} {
-		s, err := r.Select(Query{ApplicationInvoice, tt.syntax, tt.identifier, tt.date})
+		s, err := r.Select(Query{ApplicationInvoice, tt.syntax, tt.identifier, tt.date, ""})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -444,7 +495,7 @@ func TestSelect(t *testing.T) {
 			t.Errorf("%+v: got %v", tt, got)
 		}
 	}
-	if _, err := r.Select(Query{ApplicationInvoice, "cii", "urn:a", "20260101"}); err == nil {
+	if _, err := r.Select(Query{ApplicationInvoice, "cii", "urn:a", "20260101", ""}); err == nil {
 		t.Error("a date in another form was accepted")
 	}
 	if got := r.SyntaxOf("urn:cii", "CrossIndustryInvoice"); got == nil || got.ID != "cii" || got.Application != "invoice" {
